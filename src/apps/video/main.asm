@@ -208,7 +208,8 @@ start
     lda MMU_IO_CTRL
     ora #$30
     sta MMU_IO_CTRL
-    jsr irq.install
+    jsr sd.win_setup           ; the MMU as the window expects it: needed
+    jsr irq.install            ; when the firmware launches us (sd_window.asm)
     cli
 
     jsr video.mode_text_ext

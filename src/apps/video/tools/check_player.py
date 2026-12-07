@@ -291,7 +291,28 @@ def check_headers():
     print(f"{len(refuse)} other headers refused: " + ", ".join(refuse))
 
 
+def check_win_setup():
+    """A firmware launch can leave another LUT active, another edited, slots
+    mapped elsewhere and another I/O page: sd.win_setup must undo it all."""
+    bus = Bus()
+    bus.mem[0x0000] = 0x08 | 0x10 | 0x03    # bit 3, edit LUT 1, active LUT 3
+    bus.mem[0x0001] = 0x30 | 0x40 | 0x0A    # + sprite bank, I/O page 2, page bit 2
+    bus.mem[0x0002] = 0x55
+    bus.slot_hi = 0xAA
+    bus.slot5 = 0x33
+    for s in range(8):
+        if s != 5:
+            bus.mem[0x0008 + s] = 0x20 + s
+    call(bus, "sd.win_setup")
+    slots = [bus.slot5 if s == 5 else bus.mem[0x0008 + s] for s in range(8)]
+    got = (bus.mem[0x0000], bus.mem[0x0001], bus.mem[0x0002], bus.slot_hi, slots)
+    want = (0x08, 0x70, 0, 0, list(range(8)))
+    assert got == want, f"win_setup left {got}, want {want}"
+    print("sd.win_setup: LUT 0 active and edited, bank 0 one to one, I/O page 0")
+
+
 def main():
+    check_win_setup()
     check_headers()
     rng = random.Random(132)
     for slow in (False, True):

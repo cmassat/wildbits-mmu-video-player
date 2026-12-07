@@ -399,6 +399,47 @@ _rc_next
 ; IRQ reads the audio ring at $014000.
 WIN_BIT3 = %00001000
 
+; ------------------------------------------------------------------
+; win_setup: call ONCE at boot, after irq.init_mem has set $0000 bit 3 and
+; before any read through the window, with interrupts off.
+;
+; The window only works if bank 0 goes through a known table: win_open
+; clears bit 3, and from then until win_close the CPU fetches its own code,
+; stack and variables through the ACTIVE LUT. It edits slot 5 of the EDIT
+; LUT and reaches the SD controller at $00:DD01, which is I/O page 0. After
+; a reset all of that is true (deploy.sh). Launched from the card by the
+; firmware it need not be: the loader can leave another LUT active, a
+; different one selected for editing, slots mapped elsewhere, or another
+; I/O page in $0001 bits 0-3. Then slot 5 changes nothing, or the code
+; vanishes for a sector, or the reader reads text memory instead of SPI.
+;
+; So: LUT 0 active and edited, slot n -> block n (bank 0 one to one), its
+; high bits ($0002/$0003, LUT 0 only) zero, and I/O page 0, enabled. While
+; bit 3 is set bank 0 bypasses the table, so none of this disturbs the
+; running program.
+; ------------------------------------------------------------------
+win_setup
+    #push_reg
+    #all8
+    lda #$80 | WIN_BIT3        ; EDIT_EN, edit LUT 0, active LUT 0
+    sta @l WIN_CTRL
+    ldx #0
+-   txa                        ; slot n -> block n
+    sta @l $000008,x
+    inx
+    cpx #8
+    bne -
+    lda #0
+    sta @l $000002             ; slots 0-3 high bits
+    sta @l WIN_SLOT_HI         ; slots 4-7 high bits
+    lda #WIN_BIT3              ; EDIT_EN off, LUT 0 active
+    sta @l WIN_CTRL
+    lda @l WIN_IO_CTRL         ; I/O page 0 and enabled; MOVE_IO, MOVE_FLASH
+    and #%11110000             ; and the sprite bank stay as they are
+    sta @l WIN_IO_CTRL
+    #pull_reg
+    rts
+
 win_open
     pha
     lda @l WIN_CTRL
