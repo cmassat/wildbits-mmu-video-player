@@ -1,0 +1,17 @@
+# Media is never committed: source clips, converted .vid files and previews.
+*.vid
+*.mp4
+*.mkv
+*.m4v
+*.webm
+*.mp3
+*.wav
+*.zip
+# Build output, rebuilt by each build.sh.
+*.pgz
+*.map
+*.lst
+# Python bytecode from running the converter and checks.
+__pycache__/
+# Hardware screenshots stay local.
+src/apps/video/screenshots/
