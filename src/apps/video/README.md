@@ -16,6 +16,10 @@ the Tigger clip: `--hires` 946/946 frames, `--lores` 1183/1183 frames, both
 with **0 late frames, 0 audio underrun ticks**, and ELAPSED equal to
 EXPECTED.
 
+This player, as published, was run again on hardware on 2026-12-06:
+`--hires` FRAME LOAD avg 4.36, max 4.36 of 5; `--lores` avg 3.55, max 3.56
+of 4. Both had 0 late frames and 0 audio underrun ticks.
+
 ## Make a video
 
 The Python scripts are in `tools/`: the converter and the two checks.
