@@ -36,12 +36,21 @@ python3 tools/convert.py CLIP.mp4 --hires --out MYCLIP.vid --seconds 30 --previe
 | Option | |
 |---|---|
 | `--hires` / `--lores` | the preset (one is required) |
-| `--out NAME.vid` | output name: ASCII, up to 52 characters, ending `.vid` |
-| `--seconds N` | only the first N seconds |
+| `--out NAME.vid` | output name: ASCII, up to 52 characters, ending `.vid` (default: the clip's name, cut to ASCII) |
+| `--start S` | start S seconds into the clip |
+| `--seconds N` | only N seconds |
 | `--preview LOOK.mp4` | an MP4 of exactly what the F256 will show, with the sound |
 | `--kbps KBPS` | MP3 bitrate; 128 by default (fits both presets) |
 
-The converter checks the finished file with `check_vid.py`, which reads it the
+**Long clips are split.** One `.vid` holds at most about 101 minutes at
+`--hires` or 106 at `--lores`: FAT32's 4 GB file. A longer clip, such as a
+113-minute film, is split into equal parts, `NAME_1.vid`, `NAME_2.vid` and so
+on. Each part is its own file in the player's list, starting on the exact frame
+where the last one ended. Each frame is written as it is converted, so RAM use
+stays flat; the decoded frames of one part at a time spill to a temporary
+file beside the output (about 6 GB for an hour at `--hires`).
+
+The converter checks each finished file with `check_vid.py`, which reads it the
 way the player does, independently of the converter.
 
 Copy the `.vid` to the **root** of the SD card from a PC. A freshly formatted
@@ -172,9 +181,9 @@ before it is due. A tick the ring cannot cover sends what it has and carries
 the shortfall forward, up to 600 bytes.
 
 The converter cuts audio slices along the same timeline as the frames, so
-sound and picture never drift. Every count is 32 bits, so a video can run up
-to FAT32's 4 GB file size: about 1.7 hours at `--hires` and 1.8 at
-`--lores`.
+sound and picture never drift. Every count is 32 bits, so one file can run
+up to FAT32's 4 GB file size: about 1.7 hours at `--hires` and 1.8 at
+`--lores`. The converter splits anything longer into parts.
 
 ## The file format (`F256BMV1`)
 

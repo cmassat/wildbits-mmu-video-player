@@ -4,6 +4,11 @@
     python3 tools/convert.py CLIP --hires      -> CLIP.vid, 320x176 at 12 fps
     python3 tools/convert.py CLIP --lores      -> CLIP.vid, 320x132 at 15 fps
     python3 tools/convert.py CLIP --hires --out NAME.vid --seconds 30 --preview see.mp4
+    python3 tools/convert.py CLIP --lores --start 600 --seconds 60   (a minute from 10:00)
+
+One .vid holds at most ~101 minutes at --hires or ~106 at --lores: FAT32's
+4 GB file. A longer clip is split into equal parts, NAME_1.vid, NAME_2.vid,
+..., each its own file in the player's list.
 
 Two presets, both measured on hardware on the 25 MHz SD core (2026-12-06):
 
@@ -62,8 +67,8 @@ assert BM_TOP * 2 == BOX_TOP
 
 PRESETS = {
     # name: (rows, fps, measured frame load, its budget in ticks)
-    "hires": (176, 12, 4.37, 5),
-    "lores": (132, 15, 3.56, 4),
+    "hires": (176, 12, 4.36, 5),
+    "lores": (132, 15, 3.55, 4),
 }
 MP3_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128)
 
@@ -128,12 +133,12 @@ def fit_filter(path):
             f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2")
 
 
-def read_frames(path, fps, seconds, rows, spill):
+def read_frames(path, fps, start, seconds, rows, spill):
     """Every frame as (n, rows, 320, 3) RGB, memory-mapped from a temporary
     file in `spill` (next to the output) rather than held in RAM: a whole
     film is several GB. The file is unlinked at once; the mapping keeps it
     until the process ends."""
-    cmd = ["ffmpeg", "-loglevel", "error", "-i", path]
+    cmd = ["ffmpeg", "-loglevel", "error", "-ss", str(start), "-i", path]
     if seconds:
         cmd += ["-t", str(seconds)]
     # Fit to the 640x352 box, THEN squeeze to the stored size, so a picture
@@ -160,10 +165,10 @@ def has_audio(path):
     return bool(out.strip())
 
 
-def encode_audio(path, seconds, kbps, tmp):
+def encode_audio(path, start, seconds, kbps, tmp):
     """Constant-bitrate MP3 with no tags, so every byte is audio frames."""
     out = os.path.join(tmp, "audio.mp3")
-    cmd = ["ffmpeg", "-loglevel", "error", "-y", "-i", path]
+    cmd = ["ffmpeg", "-loglevel", "error", "-y", "-ss", str(start), "-i", path]
     if seconds:
         cmd += ["-t", str(seconds)]
     cmd += ["-vn", "-ac", "2", "-ar", "48000", "-codec:a", "libmp3lame",
@@ -173,129 +178,108 @@ def encode_audio(path, seconds, kbps, tmp):
     return open(out, "rb").read()
 
 
-def write_preview(dest, pictures, fps, mp3):
-    """Each (352,640,3) picture letterboxed into the 640x480 screen, with the
-    clip's audio if mp3 is given."""
-    sound = (["-i", mp3, "-c:a", "aac", "-shortest"] if mp3 else [])
-    enc = subprocess.Popen(
-        ["ffmpeg", "-loglevel", "error", "-y",
-         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{SCREEN_H}",
-         "-r", str(fps), "-i", "-"] + sound +
-        ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", dest],
-        stdin=subprocess.PIPE)
-    screen = np.zeros((SCREEN_H, W, 3), np.uint8)
-    for picture in pictures:
-        screen[BOX_TOP:BOX_TOP + H] = picture
-        enc.stdin.write(screen.tobytes())
-    enc.stdin.close()
-    enc.wait()
-    print(f"preview {dest}")
+class Preview:
+    """An MP4 of what the F256 shows: each (352,640,3) picture letterboxed
+    into the 640x480 screen, written as it comes (a film's pictures would be
+    ~50 GB held at once). The sound is muxed in at close()."""
+
+    def __init__(self, dest, fps):
+        self.dest, self.fps = dest, fps
+        self.silent = dest + ".video.mp4"
+        self.enc = subprocess.Popen(
+            ["ffmpeg", "-loglevel", "error", "-y",
+             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{SCREEN_H}",
+             "-r", str(fps), "-i", "-",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "16", self.silent],
+            stdin=subprocess.PIPE)
+        self.screen = np.zeros((SCREEN_H, W, 3), np.uint8)
+
+    def add(self, picture):
+        self.screen[BOX_TOP:BOX_TOP + H] = picture
+        self.enc.stdin.write(self.screen.tobytes())
+
+    def close(self, mp3):
+        self.enc.stdin.close()
+        self.enc.wait()
+        if mp3:
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", self.silent,
+                            "-i", mp3, "-c:v", "copy", "-c:a", "aac", "-shortest",
+                            self.dest], check=True)
+            os.unlink(self.silent)
+        else:
+            os.replace(self.silent, self.dest)
+        print(f"preview {self.dest}")
 
 
-def clip_seconds(path, seconds):
+def clip_seconds(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
                           "format=duration", "-of", "csv=p=0", path],
                          capture_output=True, text=True).stdout.strip()
     try:
-        secs = float(out)
+        return float(out)
     except ValueError:
         return None
-    return min(secs, seconds) if seconds else secs
 
 
-def check_length(args, rows, fps):
-    """Refuse a clip BEFORE decoding it if the player or the card cannot take
-    it, or if its decoded frames will not fit on the output's disk."""
-    secs = clip_seconds(args.input, args.seconds)
-    if secs is None:
-        return                                  # unknown length: let it run
-    longest = min(U32 / 60, U32 / (max(args.kbps, 1) * 125), U32 / fps,
-                  U32 / (frame_sectors(rows) * SECTOR * fps))
-    if secs > longest:
-        sys.exit(f"{secs / 60:.1f} minutes is too long: one .vid holds "
-                 f"{longest / 60:.1f} at this preset (FAT32's 4 GB file).\n"
-                 f"Convert part of it with --seconds {int(longest)} or less.")
-    n = secs * fps
-    spill = os.path.dirname(os.path.abspath(args.out))
-    disk_need = n * BM_W * rows * 3
-    disk_have = shutil.disk_usage(spill).free
-    if disk_need > disk_have * 0.9:
-        sys.exit(f"{secs / 60:.1f} minutes needs about {disk_need / 2**30:.1f} GB "
-                 f"free in {spill} for its decoded frames; "
-                 f"{disk_have / 2**30:.1f} GB is free.")
+def longest_seconds(rows, fps, kbps):
+    """The longest clip one .vid can hold: FAT32's 4 GB file, or a 32-bit
+    count in the player (never the limit in practice)."""
+    return min(U32 / 60, U32 / (max(kbps, 1) * 125), U32 / fps,
+               (U32 - SECTOR) / (frame_sectors(rows) * SECTOR * fps))
 
 
-def main():
-    ap = argparse.ArgumentParser(
-        description="Convert a video into a .vid for the F256K2 MMU-window "
-                    "player (25 MHz SD core).",
-        epilog="--hires: 320x176 at 12 fps (4.37 of 5 ticks a frame, measured). "
-               "--lores: 320x132 at 15 fps, three rows shown as four (3.56 of 4). "
-               "Copy the .vid to the ROOT of the SD card and run video.pgz.")
-    ap.add_argument("input", help="any video ffmpeg can read")
-    p = ap.add_mutually_exclusive_group(required=True)
-    p.add_argument("--hires", dest="preset", action="store_const", const="hires",
-                   help="320x176 at 12 fps")
-    p.add_argument("--lores", dest="preset", action="store_const", const="lores",
-                   help="320x132 at 15 fps")
-    ap.add_argument("--out", metavar="NAME.vid",
-                    help="output file (default: the clip's name with .vid)")
-    ap.add_argument("--seconds", type=float, default=0, metavar="N",
-                    help="convert only the first N seconds")
-    ap.add_argument("--preview", metavar="LOOK.mp4",
-                    help="also write an MP4 of what the F256 will show")
-    ap.add_argument("--kbps", type=int, choices=MP3_KBPS, metavar="KBPS",
-                    help="MP3 bitrate (default 128)")
-    args = ap.parse_args()
+def default_name(path):
+    """The clip's name, cut to what the player shows: ASCII letters, digits,
+    '-' and '_', at most 40 characters ("Charade (1963) Cary..." -> Charade_1963_...)."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    keep = "".join(c if c.isascii() and (c.isalnum() or c in "-_") else "_"
+                   for c in stem)
+    keep = "_".join(w for w in keep.split("_") if w)[:40].rstrip("_")
+    return (keep or "video") + ".vid"
 
-    need("ffmpeg")
-    need("ffprobe")
-    if not os.path.isfile(args.input):
-        sys.exit(f"no such file: {args.input}")
-    rows, fps, load, budget = PRESETS[args.preset]
-    if args.kbps is None:
-        args.kbps = fitting_kbps(fps)
-    if not args.out:
-        args.out = os.path.splitext(os.path.basename(args.input))[0] + ".vid"
-    name = os.path.basename(args.out)
-    if not name.lower().endswith(".vid"):
-        sys.exit(f"{name}: the player only lists files ending in .vid")
-    if len(name) > 52 or not name.isascii() or name.startswith("."):
-        print(f"warning: {name!r} -- the player shows ASCII names up to 52 "
-              f"characters, and skips names starting with '.'; rename it with "
-              f"--out if it does not show up", file=sys.stderr)
 
-    check_length(args, rows, fps)
-    spill = os.path.dirname(os.path.abspath(args.out))
-    frames = read_frames(args.input, fps, args.seconds, rows, spill)
+def check_disk(out, seconds, parts, rows, fps):
+    """Every part's .vid goes beside the output, and so do one part's decoded
+    frames at a time (a temporary file): refuse before decoding if they will
+    not fit."""
+    where = os.path.dirname(os.path.abspath(out))
+    n = seconds * fps
+    need = n * frame_sectors(rows) * SECTOR + n / parts * BM_W * rows * 3
+    have = shutil.disk_usage(where).free
+    if need > have * 0.9:
+        sys.exit(f"{seconds / 60:.1f} minutes needs about {need / 2**30:.1f} GB "
+                 f"free in {where} (decoded frames, then the .vid); "
+                 f"{have / 2**30:.1f} GB is free.")
+
+
+def convert(args, rows, fps, out, start, seconds, preview):
+    """One .vid from `seconds` of the clip from `start` (0: to the end).
+    Each block is written as its frame is converted, so RAM use does not
+    grow with the clip's length."""
+    spill = os.path.dirname(os.path.abspath(out))
+    frames = read_frames(args.input, fps, start, seconds, rows, spill)
     n = len(frames)
     if n == 0:
         sys.exit("ffmpeg gave no frames")
     sectors = frame_sectors(rows)
-    print(f"{n} frames, 320x{rows} at {fps} fps (--{args.preset})")
+    print(f"{out}: {n} frames, 320x{rows} at {fps} fps (--{args.preset})")
 
     with tempfile.TemporaryDirectory() as tmp:
+        kbps = args.kbps
         if has_audio(args.input):
-            audio = encode_audio(args.input, args.seconds, args.kbps, tmp)
+            audio = encode_audio(args.input, start, seconds, kbps, tmp)
         else:
             print("no audio track: the video will play silently")
             audio = b""
-            args.kbps = 0
+            kbps = 0
         biggest = max(len(audio) * (i + 1) // n - len(audio) * i // n
                       for i in range(n))
         if biggest > AUDIO_MAX:
             sys.exit(f"{biggest} audio bytes in a frame exceeds {AUDIO_MAX}: "
                      f"lower --kbps")
-
-        keep_preview = bool(args.preview)
-        results = []
-        with mp.Pool() as pool:
-            work = pool.imap(bitmap_frame, ((f, keep_preview) for f in frames),
-                             chunksize=8)
-            for i, r in enumerate(work):
-                results.append(r)
-                if (i + 1) % 50 == 0 or i + 1 == n:
-                    print(f"  converted {i + 1}/{n}", flush=True)
+        if (1 + n * sectors) * SECTOR > U32:
+            sys.exit("past FAT32's 4 GB file limit: convert a shorter part "
+                     "with --seconds")
 
         header = bytearray(SECTOR)
         header[0:8] = b"F256BMV1"
@@ -303,17 +287,17 @@ def main():
         header[9], header[10], header[11] = BM_W // 2, rows, BM_TOP
         struct.pack_into("<I", header, 12, n)
         header[16] = sectors
-        struct.pack_into("<H", header, 17, args.kbps)
+        struct.pack_into("<H", header, 17, kbps)
         struct.pack_into("<I", header, 19, 48000)
         struct.pack_into("<I", header, 23, len(audio))
         header[27] = 60 // fps
 
-        if (1 + n * sectors) * SECTOR > U32:
-            sys.exit("past FAT32's 4 GB file limit: convert a shorter part "
-                     "with --seconds")
-        with open(args.out, "wb") as f:
+        look = Preview(preview, fps) if preview else None
+        with open(out, "wb") as f, mp.Pool() as pool:
             f.write(header)
-            for i, (clut, pixels, _) in enumerate(results):
+            work = pool.imap(bitmap_frame, ((fr, bool(look)) for fr in frames),
+                             chunksize=8)
+            for i, (clut, pixels, picture) in enumerate(work):
                 block = bytearray(sectors * SECTOR)
                 # One slice per write: block[o:][:n] = x assigns into a COPY
                 # and silently drops the data.
@@ -328,32 +312,116 @@ def main():
                 struct.pack_into("<H", block, o, len(chunk))
                 block[o + 2:o + 2 + len(chunk)] = chunk
                 f.write(block)
+                if look:
+                    look.add(picture)
+                if (i + 1) % 500 == 0 or i + 1 == n:
+                    print(f"  converted {i + 1}/{n}", flush=True)
 
-        size = os.path.getsize(args.out)
-        print(f"wrote {args.out}: {size:,} bytes, {n / fps:.1f} s, "
+        size = os.path.getsize(out)
+        print(f"wrote {out}: {size:,} bytes, {n / fps:.1f} s, "
               f"{sectors * SECTOR * fps:,} bytes/s to stream")
         if audio:
-            print(f"audio {args.kbps} kbps, {len(audio):,} bytes, "
+            print(f"audio {kbps} kbps, {len(audio):,} bytes, "
                   f"at most {biggest} a frame")
-
-        if args.preview:
-            write_preview(args.preview, (r[2] for r in results), fps,
-                          os.path.join(tmp, "audio.mp3") if audio else None)
+        if look:
+            look.close(os.path.join(tmp, "audio.mp3") if audio else None)
 
     checker = os.path.join(os.path.dirname(os.path.abspath(__file__)), "check_vid.py")
     if os.path.isfile(checker):
-        print("checking the file as the player will read it:")
-        if subprocess.run([sys.executable, checker, args.out]).returncode:
+        print("checking the file as the player will read it:", flush=True)
+        if subprocess.run([sys.executable, checker, out]).returncode:
             sys.exit("the check FAILED -- please report this, with the clip")
+    return size
 
+
+def main():
+    ap = argparse.ArgumentParser(
+        description="Convert a video into a .vid for the F256K2 MMU-window "
+                    "player (25 MHz SD core).",
+        epilog="--hires: 320x176 at 12 fps (4.36 of 5 ticks a frame, measured). "
+               "--lores: 320x132 at 15 fps, three rows shown as four (3.55 of 4). "
+               "One .vid holds at most ~101 minutes (--hires) or ~106 (--lores): "
+               "FAT32's 4 GB file. A longer clip is split into equal parts, "
+               "NAME_1.vid, NAME_2.vid, ... Copy the .vid files to the ROOT of "
+               "the SD card and run video.pgz.")
+    ap.add_argument("input", help="any video ffmpeg can read")
+    p = ap.add_mutually_exclusive_group(required=True)
+    p.add_argument("--hires", dest="preset", action="store_const", const="hires",
+                   help="320x176 at 12 fps")
+    p.add_argument("--lores", dest="preset", action="store_const", const="lores",
+                   help="320x132 at 15 fps")
+    ap.add_argument("--out", metavar="NAME.vid",
+                    help="output file (default: the clip's name, cut to ASCII)")
+    ap.add_argument("--start", type=float, default=0, metavar="S",
+                    help="start S seconds into the clip")
+    ap.add_argument("--seconds", type=float, default=0, metavar="N",
+                    help="convert only N seconds")
+    ap.add_argument("--preview", metavar="LOOK.mp4",
+                    help="also write an MP4 of what the F256 will show")
+    ap.add_argument("--kbps", type=int, choices=MP3_KBPS, metavar="KBPS",
+                    help="MP3 bitrate (default 128)")
+    args = ap.parse_args()
+
+    need("ffmpeg")
+    need("ffprobe")
+    if not os.path.isfile(args.input):
+        sys.exit(f"no such file: {args.input}")
+    if args.start < 0 or args.seconds < 0:
+        sys.exit("--start and --seconds must not be negative")
+    rows, fps, load, budget = PRESETS[args.preset]
+    if args.kbps is None:
+        args.kbps = fitting_kbps(fps)
+    if not args.out:
+        args.out = default_name(args.input)
+    name = os.path.basename(args.out)
+    if not name.lower().endswith(".vid"):
+        sys.exit(f"{name}: the player only lists files ending in .vid")
+    if len(name) > 48 or not name.isascii() or name.startswith("."):
+        print(f"warning: {name!r} -- the player shows ASCII names up to 52 "
+              f"characters (parts add _N), and skips names starting with '.'; "
+              f"rename it with --out if it does not show up", file=sys.stderr)
+
+    total = clip_seconds(args.input)
+    if total is not None:
+        if args.start >= total:
+            sys.exit(f"--start {args.start:g} is past the clip's end ({total:.1f} s)")
+        total -= args.start
+        if args.seconds:
+            total = min(total, args.seconds)
+    elif args.seconds:
+        total = args.seconds
+    longest = longest_seconds(rows, fps, args.kbps)
+    parts = 1 if total is None else int(-(-total // longest))
+    if parts == 1:
+        jobs = [(args.out, args.start, args.seconds, args.preview)]
+    else:
+        # Equal parts, cut on whole frames so each part's frame count and
+        # audio come from the same span.
+        step = -(-round(total * fps) // parts) / fps
+        base = os.path.splitext(args.out)[0]
+        look = os.path.splitext(args.preview)[0] if args.preview else None
+        jobs = [(f"{base}_{k + 1}.vid", args.start + k * step,
+                 step if k < parts - 1 else total - k * step,
+                 f"{look}_{k + 1}.mp4" if look else None) for k in range(parts)]
+        print(f"{total / 60:.1f} minutes is more than one .vid holds at "
+              f"--{args.preset} ({longest / 60:.1f}: FAT32's 4 GB file), so it "
+              f"is split into {parts} parts of {step / 60:.1f} minutes: "
+              + ", ".join(os.path.basename(j[0]) for j in jobs))
+    if total:
+        check_disk(args.out, total, parts, rows, fps)
+    sizes = [convert(args, rows, fps, *job) for job in jobs]
+
+    files = "\n".join(f"  {os.path.basename(j[0])}  ({s / 1e6:.1f} MB)"
+                      for j, s in zip(jobs, sizes))
     print(f"""
-Done: {args.out}  ({size / 1e6:.1f} MB). Measured on hardware at this preset:
-{load} of {budget} ticks a frame.
+Done:
+{files}
+Measured on hardware at this preset: {load} of {budget} ticks a frame.
 
-Copy it to the ROOT of the F256's SD card from a PC, then run video.pgz on
-the F256 (25 MHz SD core) and pick it from the list. A freshly formatted or
-roomy card keeps the file in one piece, which the player needs to keep up
-(it says "ONE MULTI-BLOCK READ" before playing).""")
+Copy {'it' if parts == 1 else 'them'} to the ROOT of the F256's SD card from a PC, then run
+video.pgz on the F256 (25 MHz SD core) and pick from the list. A freshly
+formatted or roomy card keeps each file in one piece, which the player needs
+to keep up (it says "ONE MULTI-BLOCK READ" before playing).""")
 
 
 if __name__ == "__main__":

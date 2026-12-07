@@ -24,6 +24,7 @@ high (it is only re-encoded by x264).
 """
 
 import argparse
+import mmap
 import os
 import struct
 import subprocess
@@ -48,7 +49,9 @@ def main():
     ap.add_argument("--mp3", help="write the reassembled audio here")
     args = ap.parse_args()
 
-    d = open(args.vid, "rb").read()
+    # Mapped, not read: a whole film is up to 4 GB.
+    with open(args.vid, "rb") as f:
+        d = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     h = d[:SECTOR]
     if h[:8] != b"F256BMV1":
         sys.exit("not an F256BMV1 file")
