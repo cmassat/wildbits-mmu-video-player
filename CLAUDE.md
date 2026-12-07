@@ -64,6 +64,9 @@ any later fnxmgr command halts the CPU mid-write (`tools/README.md`).
   checks `read_block_win` against `read_sector` byte for byte over 128
   sectors, and times both readers.
 - `tests/e2e/dma_rows2d`: proves the 2D DMA copy the `--lores` path uses.
+- `tests/e2e/sd_seek`: `fat.stream_seek` jumps inside a running CMD18
+  stream (scene jumps). Needs `seek.bin` from its `make_seek_bin.py` on the
+  card root; `check_seek.py` runs it on the emulator against a simulated card.
 
 Each prints PASS or FAIL on the F256's screen. Read its `README.md`.
 
@@ -160,6 +163,8 @@ directory and files (`fat`).
 The player opens a file by its first cluster and streams it as **one CMD18**
 if the file is in one piece (`fat.stream_fast`). Until the file ends or
 `fat.stream_stop` is called, nothing else may touch the card.
+Inside such a stream, `fat.stream_seek` jumps to any sector of the file
+(`fat.seek_sec`) with one CMD12 and one CMD18: no FAT walk.
 
 `fat.into` modes:
 

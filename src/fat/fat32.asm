@@ -1503,6 +1503,31 @@ _sf_yes
 +
     lda #1
     sta fast
+    sta seekable               ; in one piece: stream_seek may jump in it
+    ; seek_base = the file's first sector on the card = lba (the stream's
+    ; next sector) - the sectors already read, (loaded - remain) / 512.
+    ; Every chunk before the last is a whole 512 bytes, so this is exact.
+    #all16
+    lda loaded
+    sec
+    sbc remain
+    sta tmp
+    lda loaded + 2
+    sbc remain + 2
+    sta tmp + 2
+    ldx #9
+-   lsr tmp + 2
+    ror tmp
+    dex
+    bne -
+    lda lba
+    sec
+    sbc tmp
+    sta seek_base
+    lda lba + 2
+    sbc tmp + 2
+    sta seek_base + 2
+    #all8
     #pull_reg
     sec
     rts
@@ -1568,12 +1593,134 @@ _ci_done
 stream_stop
     #push_reg
     #all8
+    stz seekable               ; stream_seek needs stream_fast again
     lda fast
     beq +
     jsr sd.multi_stop
     stz fast
 +
     #pull_reg
+    rts
+
+; ------------------------------------------------------------------
+; Jump within a stream that stream_fast accepted (the file is in one piece,
+; so the file's sector k is the card's seek_base + k).
+;
+; Entry: seek_sec  the file's sector to read next, 4 bytes LE (sector k
+;                  holds the file's bytes k * 512 ..)
+; Exit:  C=1: the next stream_next returns sector seek_sec, and the stream
+;        runs on from there to the end of the file exactly as before. It
+;        works whether or not the running read had already reached the end.
+;        C=0: seek_why says why, and nothing about the stream has changed
+;        unless the card failed:
+;          1 no stream to seek in: stream_fast never accepted this file,
+;            stream_stop or another open has ended it since, or fat.status
+;            is not 0 (a read failed)
+;          2 seek_sec is at or past the end of the file
+;          3 the CMD12 ending the running read failed  } status 6; the stream
+;          4 the new CMD18 failed                      } is dead: open again
+;
+; Costs two commands: CMD12 (if a read is running) and CMD18. Nothing walks
+; the FAT and nothing reads through the skipped sectors.
+; ------------------------------------------------------------------
+stream_seek
+    #push_reg
+    #all8
+    stz seek_why
+    lda status                 ; a failed read (status 6) ended the stream
+    bne +
+    lda seekable
+    bne _ss_ok
++   lda #1
+    jmp _ss_fail
+_ss_ok
+    ; tmp = seek_sec * 512. A sector past 2^23 is past any FAT32 file.
+    #all16
+    lda seek_sec + 2
+    cmp #$0080
+    bcc +
+    jmp _ss_end
++   lda seek_sec
+    asl a                      ; bytes 1-2 of seek_sec << 9; C = bit 15
+    sta tmp + 1
+    #all8                      ; sep leaves C alone
+    lda seek_sec + 2
+    rol a                      ; byte 3
+    sta tmp + 3
+    stz tmp
+    ; ss_left = the bytes from there to the end: must be more than 0
+    #all16
+    lda loaded
+    sec
+    sbc tmp
+    sta ss_left
+    lda loaded + 2
+    sbc tmp + 2
+    sta ss_left + 2
+    bcc _ss_end                ; past the end
+    ora ss_left
+    beq _ss_end                ; exactly at the end
+
+    #all8
+    lda fast                   ; end the running read, if it has not ended
+    beq +
+    stz fast
+    jsr sd.multi_stop
+    bcs +
+    lda #3
+    bra _ss_card
++
+    #all16                     ; lba = seek_base + seek_sec
+    lda seek_base
+    clc
+    adc seek_sec
+    sta lba
+    lda seek_base + 2
+    adc seek_sec + 2
+    sta lba + 2
+    #all8
+    lda lba + 3                ; CMD18 there, address MSB first
+    sta sd.arg + 0
+    lda lba + 2
+    sta sd.arg + 1
+    lda lba + 1
+    sta sd.arg + 2
+    lda lba + 0
+    sta sd.arg + 3
+    jsr sd.multi_start
+    bcs +
+    lda #4
+    bra _ss_card
++
+    #all16
+    lda ss_left
+    sta remain
+    lda ss_left + 2
+    sta remain + 2
+    #all8
+    lda #1
+    sta fast
+    stz sn_fail
+    #pull_reg
+    sec
+    rts
+
+_ss_end
+    #all8
+    lda #2
+    bra _ss_fail
+_ss_card
+    sta seek_why
+    stz seekable
+    lda #6
+    sta status
+    #pull_reg
+    clc
+    rts
+_ss_fail
+    sta seek_why
+    #pull_reg
+    clc
     rts
 
 ; ------------------------------------------------------------------
@@ -2252,6 +2399,11 @@ loaded       .fill 4, 0       ; file size, what a successful load moved
 chunk        .word 0          ; bytes copied from the current sector
 sec_left     .byte 0          ; sectors remaining in the current cluster
 fast         .byte 0          ; 1 while a stream runs as one CMD18 (stream_fast)
+seekable     .byte 0          ; 1 once stream_fast accepted the stream: stream_seek works
+seek_base    .fill 4, 0       ; stream_seek: the card sector of the file's sector 0
+seek_sec     .fill 4, 0       ; input to stream_seek: the file's sector to read next
+seek_why     .byte 0          ; stream_seek's failure: see stream_seek
+ss_left      .fill 4, 0       ; stream_seek: bytes from seek_sec to the end
 into         .byte 0          ; where stream_next puts a sector: 0 sd.sector,
                               ; 1 [sd.dest] contiguous, 2 [sd.dest] every
                               ; other byte (both advance sd.dest; see

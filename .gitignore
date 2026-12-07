@@ -15,3 +15,5 @@
 __pycache__/
 # Hardware screenshots stay local.
 src/apps/video/screenshots/
+# The sd_seek fixture, 32 MiB: make_seek_bin.py writes it.
+seek.bin

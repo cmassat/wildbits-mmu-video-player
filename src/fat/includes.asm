@@ -71,6 +71,12 @@
 ;                         or stream_stop. C=0/status=0: fragmented, the stream
 ;                         carries on normally. C=0/status=6: FAT or CMD18 error.
 ;   fat.stream_stop       end a fast stream early and free the card.
+;   fat.stream_seek       jump in a stream stream_fast accepted: set
+;                         fat.seek_sec (the file's sector, 4 bytes) and the
+;                         next stream_next returns it. Two SD commands (CMD12,
+;                         CMD18), no FAT walk. C=0: fat.seek_why 1 not
+;                         seekable, 2 past the end, 3/4 CMD12/CMD18 failed
+;                         (status 6).
 ;   fat.into              where stream_next puts each sector: 0 (default)
 ;                         sd.sector; 1 straight to [sd.dest], 512 bytes;
 ;                         6 (INTO_WINDOW) as 1, through the MMU window
