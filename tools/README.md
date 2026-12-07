@@ -8,6 +8,8 @@ constant in it** exists exactly once.
 | `fnx_lib.sh` | Sourced by both: paths, guards, and the copy engine |
 | `fnx_install.sh` | Copy an app and its media to the SD card, then leave flash booted |
 | `fnx_deploy.sh` | Upload a PGZ into RAM and run it; installs nothing |
+| `convert.py` | Turn a video clip into a `.vid` for the player (`--hires` or `--lores`) |
+| `check_vid.py` | Read a `.vid` the way the player does; `convert.py` runs it on every file |
 
 ## Why these are shared rather than copied
 

@@ -37,7 +37,7 @@ esac
     --map "$OUT.map" \
     --output-exec=start \
     --c256-pgz \
-    ../main.asm \
+    ../src/main.asm \
     --m65816 \
     --list="$OUT.lst" \
     -Wno-portable \

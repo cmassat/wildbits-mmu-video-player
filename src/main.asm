@@ -2459,14 +2459,14 @@ div_r       .word 0
 digits      .word 0
 .endsection
 
-.include "../../constants.asm"
-.include "../../macros/chip.asm"
-.include "../../irq.asm"
-.include "../../screen/video.asm"
-.include "../../screen/terminal.asm"
-.include "../../screen/screen.asm"
-.include "../../input/keys.asm"
-.include "keyboard.asm"         ; Core2x 02020112+ 16-byte optical FIFO
-.include "../../input/joystick.asm"
-.include "../../fat/includes.asm"
-.include "../../audio/vs1053b.asm"
+.include "constants.asm"
+.include "macros/chip.asm"
+.include "irq.asm"
+.include "screen/video.asm"
+.include "screen/terminal.asm"
+.include "screen/screen.asm"
+.include "input/keys.asm"
+.include "input/keyboard.asm"         ; Core2x 02020112+ 16-byte optical FIFO
+.include "input/joystick.asm"
+.include "fat/includes.asm"
+.include "audio/vs1053b.asm"

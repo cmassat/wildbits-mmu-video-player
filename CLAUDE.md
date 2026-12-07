@@ -20,16 +20,21 @@ two formats that play clean on hardware. Both are F256BMV1:
 Text mode, 160x88, 320x88, RLE, delta, tolerance and every experiment are
 gone. The full history is on `sd-25mhz-core`.
 
-`src/apps/video/README.md` is the user-facing doc. Start there.
+`README.md` at the root is the user-facing doc. Start there.
+
+Layout: `src/` (the player, `main.asm`, and its modules), `build/`
+(`build.sh`, `deploy.sh`, `foenixmgr.ini`; outputs land here), `tools/`
+(converter, checks, shared deploy scripts), `docs/`, `tests/e2e/`.
 
 ## Build, run, check
 
 ```sh
-cd src/apps/video/build && ./build.sh && ./deploy.sh /dev/ttyUSB2
+cd build && ./build.sh && ./deploy.sh /dev/ttyUSB2
 ./build.sh play NAME.vid                 # NAME.pgz: autoplays NAME.vid
-python3 ../tools/convert.py CLIP --hires|--lores [--out N.vid --seconds S --preview P.mp4 --kbps K]
-python3 ../tools/check_vid.py FILE.vid   # the file, read as the player reads it
-python3 ../tools/check_player.py         # main.asm's real code on the 65816 emulator
+# from the repo root:
+python3 tools/convert.py CLIP --hires|--lores [--out N.vid --seconds S --preview P.mp4 --kbps K]
+python3 tools/check_vid.py FILE.vid      # the file, read as the player reads it
+python3 tools/check_player.py            # main.asm's real code on the 65816 emulator
 ```
 
 `build.sh` only assembles, so it is also the assembly-only check. Build and
@@ -40,7 +45,6 @@ nothing survives a power cycle. It selects the **RAM** boot LUT before
 FoenixMgr is expected at `../../FoenixMgr/FoenixMgr/fnxmgr.py`, relative to
 the repo root. Override it with `FNXMGR_PATH`.
 
-The Python scripts live in `src/apps/video/tools/`.
 `check_player.py` needs SMW's `cpu65816.py` at `../smw/tools/emu`, beside
 the repo, or `--cpu-dir`. It feeds `read_header` both presets and eight
 headers it must refuse, checks `aim_bm_pix`, and streams a whole `--lores`
@@ -53,10 +57,10 @@ past FoenixMgr's `--copy` staging limit. `--copy` is fire-and-forget anyway:
 it returns, always exiting 0, before the firmware has written anything, and
 any later fnxmgr command halts the CPU mid-write (`tools/README.md`).
 
-**`build/` at the repo root is not a build directory.** It holds the shared
-`foenixmgr.ini` that every `deploy.sh` points at via `FOENIXMGR=<dir>`. Its
-`port=` line is a stale macOS device name, which is why every script passes
-`--port` explicitly.
+`build/` also holds the shared `foenixmgr.ini` that every `deploy.sh` (the
+e2e tests' included) points at via `FOENIXMGR=<dir>`. Its `port=` line is a
+stale macOS device name, which is why every script passes `--port`
+explicitly.
 
 ### E2E tests (hardware)
 
@@ -70,7 +74,7 @@ any later fnxmgr command halts the CPU mid-write (`tools/README.md`).
 
 Each prints PASS or FAIL on the F256's screen. Read its `README.md`.
 
-## The player (`src/apps/video/main.asm`)
+## The player (`src/main.asm`)
 
 Each frame block holds 3 audio sectors, then 2 palette sectors, then the
 pixels, in that order, and `load_frame` reads it in that order:
@@ -109,15 +113,15 @@ Per sector, with interrupts off:
 
 Destinations must be sector-aligned and in banks `$01-$07`, otherwise it
 falls back to `read_block_to`. The measured cost is 14.6 cycles a byte,
-against 17.6. `src/apps/video/docs/K2-DP-WINDOW-RESULTS.md` has the
+against 17.6. `docs/K2-DP-WINDOW-RESULTS.md` has the
 measurements and the corrections to the original proposal.
 
 ## Architecture
 
 One binary, one include tree. `main.asm` declares the three `.dsection`s and
-`.include`s every module at its bottom: shared modules as `../../<module>`,
-its own `keyboard.asm` by bare name. 64tass resolves an include relative to
-the file that issues it.
+`.include`s every module at its bottom, by path relative to `src/`
+(`fat/includes.asm`, `input/keyboard.asm`). 64tass resolves an include
+relative to the file that issues it.
 
 Each module is a `.namespace` (`irq`, `video`, `terminal`, `screen`, `kb`,
 `joy`, `sd`, `fat`, `vs1053`) and contributes to the shared sections rather
@@ -224,9 +228,8 @@ Limits:
 
 ## Docs
 
-- `src/apps/video/README.md`: the player, the converter, the format, the
-  checks.
-- `src/apps/video/docs/K2-DP-WINDOW-*.md`: the window idea and the results.
+- `README.md`: the player, the converter, the format, the checks.
+- `docs/K2-DP-WINDOW-*.md`: the window idea and the results.
 - `docs/file-loader.md`, `docs/sd-fat32-developer.md`: SD/FAT32 usage and
   call contracts.
 - `docs/vs1053.md`: the codec and why audio is rate-paced.

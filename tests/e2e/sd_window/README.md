@@ -2,7 +2,7 @@
 
 Proves `sd.read_block_win` (`src/fat/sd_window.asm`) before the video player
 trusts it with frames, and measures what it saves over `sd.read_block_to`.
-Background: `src/apps/video/docs/K2-DP-WINDOW-READER.md` ("Variant 2").
+Background: `docs/K2-DP-WINDOW-READER.md` ("Variant 2").
 
 The reader maps bank-0 slot 5 (`$00:A000-$00:BFFF`) onto the destination's
 8 KB SRAM block, points the direct page at the 256 bytes being filled, and
@@ -25,7 +25,7 @@ measures the loop.
 Needs the **25 MHz SD core** (`SD_WAIT = 0`; `sd.init` fails at stage 9
 otherwise) and a **contiguous** file of at least 1 MiB + 64 KiB in the card
 root, named at build time. The default is `tig176_75.vid`, the raw 320x176
-clip that the player (`src/apps/video`) plays next:
+clip that the player (`src/main.asm`) plays next:
 
 ```sh
 cd tests/e2e/sd_window/build && ./build.sh && ./deploy.sh /dev/ttyUSB2

@@ -1,7 +1,7 @@
 # dma_rows2d
 
 Can ONE 2D DMA copy replace `fill_132_rows` (44 MVNs, ~0.5 ticks a frame)
-in the player's (`src/apps/video/main.asm`) 320x132 mode? `tests/e2e/dma_probe`
+in the player's (`src/main.asm`) 320x132 mode? `tests/e2e/dma_probe`
 measured 2D *fill* and 1D *copy*, never 2D *copy*.
 
 ```sh

@@ -14,6 +14,9 @@
 # Python bytecode from running the converter and checks.
 __pycache__/
 # Hardware screenshots stay local.
-src/apps/video/screenshots/
+screenshots/
 # The sd_seek fixture, 32 MiB: make_seek_bin.py writes it.
 seek.bin
+# Local media and assets: source clips, arcade files, test videos.
+assets/
+media/

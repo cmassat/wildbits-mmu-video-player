@@ -7,7 +7,7 @@
 ; selected per stream with fat.into = fat.INTO_WINDOW. Everything else, and
 ; every program that leaves MMU_WINDOW alone, is unchanged.
 ;
-; The idea (docs: src/apps/video/docs/K2-DP-WINDOW-READER.md, "Variant 2"):
+; The idea (docs: docs/K2-DP-WINDOW-READER.md, "Variant 2"):
 ; the direct page is always in bank 0, so map bank-0 slot 5 ($00:A000-
 ; $00:BFFF) onto the 8 KB SRAM block that holds the destination, point D at
 ; the 256 bytes being filled, and store each byte with `sta dp,x` (4 cycles)

@@ -122,7 +122,7 @@ As built, the window serves destinations in banks `$01-$07` only (blocks
 - `src/fat/sd_window.asm`: `sd.read_block_win`, selected with
   `fat.into = fat.INTO_WINDOW`. It is only assembled when a program sets
   `MMU_WINDOW = 1`.
-- `src/apps/video/video_mmu.asm`: the player using it.
+- `src/main.asm`: the player using it.
 - `tests/e2e/sd_window`: the probes above. It also checks 128 sectors byte for
   byte against `read_sector`, checks bank 0 is untouched, tests the unaligned
   fallback, and times both readers.

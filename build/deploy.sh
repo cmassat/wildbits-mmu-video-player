@@ -12,8 +12,8 @@ set -eu
 
 cd "$(dirname "$0")"
 
-exec ../../../../tools/fnx_deploy.sh \
+exec ../tools/fnx_deploy.sh \
     --pgz "${PGZ:-video.pgz}" \
-    --src ../main.asm \
-    --src ../keyboard.asm \
+    --src ../src/main.asm \
+    --src ../src/input/keyboard.asm \
     "$@"

@@ -33,11 +33,11 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-APP = HERE.parent                      # src/apps/video
+REPO = HERE.parent                     # the repo root
 ap = argparse.ArgumentParser(description=__doc__,
                              formatter_class=argparse.RawDescriptionHelpFormatter)
 ap.add_argument("--cpu-dir", type=Path,
-                default=APP.parents[2].parent / "smw/tools/emu",
+                default=REPO.parent / "smw/tools/emu",
                 help="directory containing the SMW cpu65816.py emulator")
 args = ap.parse_args()
 if not (args.cpu_dir / "cpu65816.py").is_file():
@@ -49,9 +49,9 @@ scratch = tempfile.TemporaryDirectory(prefix="f256-rows132-")
 ROOT = Path(scratch.name)
 subprocess.run(["64tass", "--quiet", "--vice-labels",
                 "--labels=" + str(ROOT / "v.labels"), "--output-exec=start",
-                "--c256-pgz", str(APP / "main.asm"), "--m65816",
+                "--c256-pgz", str(REPO / "src" / "main.asm"), "--m65816",
                 "-Wno-portable", "-D", "sd.SD_WAIT=0",
-                "-o", str(ROOT / "v.pgz")], check=True, cwd=APP / "build")
+                "-o", str(ROOT / "v.pgz")], check=True, cwd=REPO / "build")
 labels = {}
 for line in (ROOT / "v.labels").read_text().splitlines():
     _, val, name = line.split()
