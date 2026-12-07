@@ -15,3 +15,9 @@ cd build && ./build.sh && ./deploy.sh /dev/ttyUSB2
 ```
 
 Everything else is in [`src/apps/video/README.md`](src/apps/video/README.md).
+
+## License
+
+MIT: see [`LICENSE`](LICENSE).
+`src/apps/video/docs/K2-DP-WINDOW-READER.md` is ahenry3068's proposal,
+included with credit.
